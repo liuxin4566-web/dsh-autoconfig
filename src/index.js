@@ -44,7 +44,6 @@ import { registerRagTools } from "./tools/rag.js";
 import { RagManager } from "./rag/manager.js";
 import { registerRagRoutes } from "./rag/routes.js";
 import { classifyCommandRisk } from "./rag/plans.js";
-import { waitForPrompt } from "./rag/terminal.js";
 
 const MAX_JOURNAL_BYTES = 4 * 1024 * 1024;
 const MAX_READ_BYTES = 64 * 1024;
@@ -1104,11 +1103,10 @@ export default class AutoConfigService extends TypertRemoteService {
       const timer = setTimeout(async () => {
         const conn = this.connections.get(connectionId);
         if (!conn || conn.status !== "open") return;
-        await waitForPrompt(this, conn, {
-          timeoutMs: 5_000,
-          startedAt: Date.now(),
-          initialOffset: 0
-        }).catch(() => null);
+        // Give the login banner/prompt time to arrive, but do not call
+        // waitForPrompt here: it may page a `--More--` screen with a space.
+        // Observation is read-only and must never write to the terminal.
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
         if (!conn || conn.status !== "open") return;
         await this.rag.observeBanner(connectionId).catch(() => {});
       }, 500);
