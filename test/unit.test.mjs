@@ -8,6 +8,8 @@ import { createTelnetParser, IAC, DO, WILL, WONT, SB, SE, OPT_ECHO, OPT_NAWS, OP
 import { detectHostname, normalizeIp, resolveIp } from "../src/prompt.js";
 import { buildLogBase, LogStore, sanitizePart } from "../src/log-store.js";
 import { connectResultSchema, listResultSchema, readResultSchema } from "../src/schemas.js";
+import { classifyCommandRisk } from "../src/rag/plans.js";
+import { collectBannerProfile } from "../src/rag/devices.js";
 
 test("telnet parser strips negotiation and answers options", () => {
   const out = [];
@@ -78,6 +80,49 @@ test("prompt hostname detection covers network and POSIX prompts", () => {
   assert.equal(detectHostname("Username: "), null);
   assert.equal(detectHostname("Password: "), null);
   assert.equal(detectHostname("login: "), null);
+});
+
+test("high-risk command classification keeps read-only probes safe", () => {
+  assert.equal(classifyCommandRisk("reboot"), "critical");
+  assert.equal(classifyCommandRisk("reload"), "critical");
+  assert.equal(classifyCommandRisk("reset saved"), "critical");
+  assert.equal(classifyCommandRisk("save"), "high");
+  assert.equal(classifyCommandRisk("display reboot"), "low");
+  assert.equal(classifyCommandRisk("display current-configuration"), "low");
+  assert.equal(classifyCommandRisk("show running-config"), "low");
+});
+
+test("banner observation identifies a vendor without sending commands", () => {
+  const conn = {
+    banner: "Huawei Versatile Routing Platform Software\r\nVersion 8.180 (S5735-L48T4X-A1 V200R019C10SPC500)\r\nS5735-L48T4X-A1 uptime is 3 days",
+    journal: { readWindow: () => ({ data: "" }) },
+    protocol: "ssh",
+    host: "10.0.0.1",
+    port: 22,
+    name: "sw1",
+    hostname: null,
+    serialPath: null
+  };
+  const profile = collectBannerProfile(conn);
+  assert.equal(profile.vendor, "huawei");
+  assert.equal(profile.source, "banner");
+  assert.match(profile.model ?? "", /S5735/);
+  assert.match(profile.version ?? "", /8\.180/);
+  assert.equal(profile.serial, null);
+});
+
+test("ambiguous banner is not guessed as a specific vendor", () => {
+  const conn = {
+    banner: "<SW-Core>",
+    journal: { readWindow: () => ({ data: "" }) },
+    protocol: "ssh",
+    host: "10.0.0.2",
+    port: 22,
+    name: "sw2",
+    hostname: null,
+    serialPath: null
+  };
+  assert.equal(collectBannerProfile(conn), null);
 });
 
 test("IP normalisation", async () => {

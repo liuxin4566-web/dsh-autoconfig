@@ -8,6 +8,7 @@ import { loadRagConfig, saveRagConfig } from "./config.js";
 import { RagSidecar } from "./sidecar.js";
 import { PlanEngine } from "./plans.js";
 import {
+  collectBannerProfile,
   collectDeviceProfile,
   exportDevices,
   getDevice,
@@ -175,15 +176,47 @@ export class RagManager {
     return profile;
   }
 
+  /**
+   * Observe only the banner/prompt. This never writes to the terminal and is
+   * safe to run automatically after a connection; `collect` is the explicit
+   * read-only command path used by device_profile.
+   */
+  async observeBanner(connectionId) {
+    await this.init();
+    const conn = this.service.resolveTarget(connectionId);
+    const profile = collectBannerProfile(conn);
+    if (!profile) return null;
+    const existing = await getDevice(profile.deviceId);
+    const merged = existing
+      ? {
+          ...existing,
+          ...profile,
+          model: profile.model ?? existing.model,
+          version: profile.version ?? existing.version,
+          serial: profile.serial ?? existing.serial,
+          hostname: profile.hostname ?? existing.hostname,
+          bindings: existing.bindings ?? []
+        }
+      : profile;
+    this.deviceProfiles.set(conn.id, merged);
+    await upsertDevice(merged);
+    return merged;
+  }
+
   async profile(connectionId, { bind = true } = {}) {
     await this.init();
     const conn = this.service.resolveTarget(connectionId);
     const cached = this.deviceProfiles.get(conn.id);
-    if (cached) return bind ? this.attachBindings(cached) : cached;
+    // A banner-only profile identifies the vendor but not necessarily the
+    // model/version; let device_profile run its explicit read-only probes.
+    if (cached && (cached.source !== "banner" || (cached.model && cached.version))) {
+      return bind ? this.attachBindings(cached) : cached;
+    }
     const stored = await listDevices();
     const match = stored.find((profile) =>
-      (profile.host && conn.host && profile.host === conn.host && String(profile.port ?? "") === String(conn.port ?? ""))
-      || (conn.hostname && profile.hostname === conn.hostname)
+      ((profile.host && conn.host && profile.host === conn.host && String(profile.port ?? "") === String(conn.port ?? ""))
+      || (conn.hostname && profile.hostname === conn.hostname))
+      && (profile.source !== "banner" || (profile.model && profile.version))
     );
     if (match) {
       this.deviceProfiles.set(conn.id, match);

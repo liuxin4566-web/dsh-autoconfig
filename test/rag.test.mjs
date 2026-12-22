@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { canonicalHash, validatePlanInput } from "../src/rag/plans.js";
+import { canonicalHash, validatePlanInput, PlanEngine } from "../src/rag/plans.js";
 import { findError, classifyOutput } from "../src/rag/errors.js";
 import { matchDocument } from "../src/rag/manager.js";
 import { registerRagTools } from "../src/tools/rag.js";
@@ -35,6 +35,26 @@ test("plan validation accepts a grounded step and raises risk", () => {
   assert.deepEqual(errors, []);
   assert.equal(plan.risk, "low");
   assert.equal(plan.steps[0].commands[0].text, "vlan 100");
+});
+
+test("critical plans cannot be approved from the conversation", async () => {
+  const engine = new PlanEngine({ rag: { config: { requirePanelApproval: false } } }, null);
+  const plan = {
+    planId: "p-critical",
+    risk: "critical",
+    status: "draft",
+    approval: { status: "none" },
+    steps: [{ stepId: "s1", risk: "critical", commands: [{ text: "reboot" }] }]
+  };
+  engine.load = async () => plan;
+  engine.save = async () => plan;
+  await assert.rejects(
+    engine.approve("p-critical", { by: "conversation" }),
+    (error) => error?.code === "panel-approval-required"
+  );
+  const approved = await engine.approve("p-critical", { by: "panel" });
+  assert.equal(approved.approval.status, "approved");
+  assert.equal(approved.approval.by, "panel");
 });
 
 test("approval hash changes when one command changes", () => {

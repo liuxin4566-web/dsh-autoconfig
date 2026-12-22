@@ -43,9 +43,10 @@ export class SshTransport {
    * @param {(text: string) => void} options.onOutput
    * @param {(exit: {code: number|null, signal: string|null}) => void} options.onClose
    * @param {(name: string) => void} [options.onHostname]
+   * @param {(text: string) => void} [options.onBanner]
    * @param {(text: string) => void} [options.onNotice]
    */
-  constructor({ protocol, host, port, username, password, privateKey, passphrase, cols = 80, rows = 24, legacy = undefined, onOutput, onClose, onHostname, onNotice }) {
+  constructor({ protocol, host, port, username, password, privateKey, passphrase, cols = 80, rows = 24, legacy = undefined, onOutput, onClose, onHostname, onBanner, onNotice }) {
     this.protocol = protocol;
     this.host = host;
     this.port = port;
@@ -59,6 +60,7 @@ export class SshTransport {
     this.onOutput = onOutput;
     this.onClose = onClose;
     this.onHostname = onHostname;
+    this.onBanner = onBanner ?? (() => {});
     this.onNotice = onNotice ?? (() => {});
     this.client = null;
     this.stream = null;
@@ -127,10 +129,10 @@ export class SshTransport {
         finish(prompts.map(() => this.password ?? ""));
       });
       client.on("banner", (message) => {
-        // OpenSSH pre-auth banners are worth showing once the shell exists; the
-        // shell itself normally prints the MOTD, so keep this out of the log to
-        // avoid duplicating it.
-        void message;
+        // Keep the pre-auth banner: some appliances put the vendor/model there
+        // and never print it again after the shell opens. The owning session
+        // uses it for vendor detection and shows it as a dim terminal notice.
+        this.onBanner(String(message ?? ""));
       });
       client.on("ready", async () => {
         ready = true;

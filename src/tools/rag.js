@@ -131,7 +131,9 @@ export function registerRagTools(ctx, manager) {
     name: "device_profile",
     description:
       "Read the device profile (vendor, model, software version, serial, hostname) and its matched manuals. " +
-      "If no profile is cached, this runs read-only inspect commands (display version / display device manuinfo etc.) in the visible terminal. " +
+      "Connection-time auto observation reads only the login banner/prompt and sends no commands. " +
+      "If no profile is cached, this tool explicitly runs read-only inspect commands (display version / display device manuinfo etc.) in the visible terminal. " +
+      "If vendor cannot be inferred from the banner/prompt, pass vendor; it will not blindly try other vendors' commands. " +
       "Call this before kb_search and plan_create so commands are checked against the right manual version. " +
       "Set refresh=true after a device upgrade.",
     parameters: {
@@ -235,7 +237,10 @@ export function registerRagTools(ctx, manager) {
         const warningLines = value.warnings?.length
           ? `\n注意：\n${value.warnings.map((item) => `- ${item}`).join("\n")}`
           : "";
-        return [{ type: "text", text: `${modeLine}${adjustmentLines}\n\n${planText(value)}${warningLines}\n\n状态：${value.approval}。请把以上计划完整展示给用户，取得用户明确同意后调用 plan_approve；也可在右侧「计划」抽屉手动批准。` }];
+        const approvalHint = value.risk === "critical"
+          ? "该计划包含 reboot/reload/format/erase 等关键命令：必须由操作者在右侧「计划」抽屉点击批准，对话中的 plan_approve 会被宿主拒绝。"
+          : "请把以上计划完整展示给用户，取得用户明确同意后调用 plan_approve；也可在右侧「计划」抽屉手动批准。";
+        return [{ type: "text", text: `${modeLine}${adjustmentLines}\n\n${planText(value)}${warningLines}\n\n状态：${value.approval}。${approvalHint}` }];
       }
     },
     async execute(args) {
@@ -274,7 +279,7 @@ export function registerRagTools(ctx, manager) {
       "Record the user's explicit approval of a plan in the conversation. " +
       "Call this ONLY after you have shown the full plan (commands + explanations + verify + rollback) and the user clearly approved it in chat, e.g. 同意/批准/可以/执行. " +
       "This replaces the right-side drawer approval. If the plan is revised after approval, ask the user again and call this again. " +
-      "If host config requirePanelApproval=true, this tool is rejected by design: ask the operator to approve in the right-side 「计划」 drawer instead. " +
+      "If host config requirePanelApproval=true OR the plan risk is critical (reboot/reload/format/erase), this tool is rejected by design: ask the operator to approve in the right-side 「计划」 drawer instead. " +
       "After this returns approved, call plan_execute.",
     parameters: {
       plan_id: { type: "string", required: true, description: "Plan id returned by plan_create." }

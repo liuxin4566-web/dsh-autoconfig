@@ -23,9 +23,16 @@ const HIGH_RISK = [
   /\bsave\b/i,
   /\bwrite\b/i,
   /\breboot\b/i,
-  /\breset\s+(?:saved|current)/i,
+  /\breload\b/i,
+  /\brestart\b/i,
+  /\breset\s+(?:saved|current|factory|all)/i,
   /\bformat\b/i,
   /\bdelete\b/i,
+  /\berase\b/i,
+  /\bclear\b/i,
+  /\bfactory-reset\b/i,
+  /\bpower-off\b/i,
+  /\bupgrade\b/i,
   /\bundo\s+(?:ssh|telnet|acl|aaa|snmp|ip\s+route|interface|local-user)/i,
   /\bshutdown\b/i,
   /\baaa\b/i,
@@ -34,17 +41,36 @@ const HIGH_RISK = [
   /\bsnmp\b/i,
   /\buser-interface\b/i
 ];
-const CRITICAL_RISK = [/\breboot\b/i, /\breset\s+saved/i, /\bformat\b/i, /\bdelete\s+\/unreserved/i];
+const CRITICAL_RISK = [
+  /\breboot\b/i,
+  /\breload\b/i,
+  /\brestart\b/i,
+  /\breset\s+(?:saved|factory)/i,
+  /\bformat\b/i,
+  /\bdelete\s+\/unreserved/i,
+  /\berase\b/i,
+  /\bfactory-reset\b/i,
+  /\bwrite\s+erase\b/i
+];
 
 const RISK_ORDER = { low: 0, medium: 1, high: 2, critical: 3 };
+const READ_ONLY_COMMAND = /^(?:display|show|dir|ping|tracert|more|terminal\s+length|screen-length)\b/i;
 
-function riskOfText(text) {
-  if (CRITICAL_RISK.some((pattern) => pattern.test(text))) return "critical";
-  if (HIGH_RISK.some((pattern) => pattern.test(text))) return "high";
-  if (/\bundo\b|\bno\b\s+/i.test(text)) return "medium";
-  if (/^(?:display|show|dir|ping|tracert|more)\b/i.test(text.trim())) return "low";
+/**
+ * Classify one CLI command. Read-only inspection commands stay low even when
+ * the object they inspect is named "reboot" or "saved"; this prevents the
+ * guard from blocking `display reboot` while still catching `reboot`.
+ */
+export function classifyCommandRisk(text) {
+  const value = String(text ?? "").trim();
+  if (READ_ONLY_COMMAND.test(value)) return "low";
+  if (CRITICAL_RISK.some((pattern) => pattern.test(value))) return "critical";
+  if (HIGH_RISK.some((pattern) => pattern.test(value))) return "high";
+  if (/\bundo\b|\bno\b\s+/i.test(value)) return "medium";
   return "medium";
 }
+
+const riskOfText = classifyCommandRisk;
 
 function maxRisk(left, right) {
   return (RISK_ORDER[left] ?? 0) >= (RISK_ORDER[right] ?? 0) ? left : right;
@@ -270,8 +296,13 @@ export class PlanEngine {
   async approve(planId, { by = "panel" } = {}) {
     const plan = await this.load(planId);
     if (!plan) throw new Error(`计划 ${planId} 不存在`);
-    if (this.service.rag?.config?.requirePanelApproval === true && by !== "panel") {
-      const error = new Error("当前配置要求由操作者在右侧「计划」抽屉点击批准；对话批准已禁用。");
+    const critical = plan.risk === "critical" || (plan.steps ?? []).some((step) => step.risk === "critical");
+    if ((this.service.rag?.config?.requirePanelApproval === true || critical) && by !== "panel") {
+      const error = new Error(
+        critical
+          ? "计划包含 reboot/reload/format/erase 等关键命令，必须由操作者在右侧「计划」抽屉点击批准；对话批准已禁用。"
+          : "当前配置要求由操作者在右侧「计划」抽屉点击批准；对话批准已禁用。"
+      );
       error.code = "panel-approval-required";
       throw error;
     }

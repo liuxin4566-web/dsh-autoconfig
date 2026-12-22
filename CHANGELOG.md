@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1 — 2026-12-22
+
+修复三个现场问题：
+
+- **Agent Ctrl-C 后重连**：`device_connect` 默认保存提供的密码到 DSH 凭据库（`save_password=false` 可关闭）；Agent 重新连接时省略密码会自动匹配并复用已保存会话的凭据，不再要求重新输入密码。连接因 Ctrl-C/通道关闭后，下一次 `device_connect` 可继续使用原会话身份。
+- **高危命令授权**：`device_send` 现在在宿主侧拒绝 `reboot`、`reload`、`save`、`erase`、`format`、`delete`、`shutdown` 等 high/critical 风险命令；这类命令必须通过 `plan_create` 计划流程。风险为 critical 的计划（如 `reboot`）无论 `requirePanelApproval` 配置如何，都只能由操作者在右侧「计划」抽屉批准，`plan_approve` 对话批准会被拒绝。
+- **Banner-first 设备识别**：连接后不再自动发送 `display version`/`dis` 等探测命令。先收集 SSH pre-auth banner、登录 banner 与提示符，只从这些内容识别厂商/基础信息；完整型号、版本、序列号由 `device_profile` 显式执行只读采集。无法识别厂商时不再盲试其它厂商命令，需要显式传入 `vendor`。
+
+安全说明：`device_send` 的拦截只针对 Agent 输入；操作者在右侧终端手动输入仍由操作者自己负责。插件批准仍是流程性防护，最终边界是设备侧 AAA/命令授权。
+
 ## 1.0.0 — 2026-11-07
 
 首个正式大版本：把 BookRAG 风格的本地手册检索与网络设备自动配置终端合并为一个可审计的 DSH 插件。

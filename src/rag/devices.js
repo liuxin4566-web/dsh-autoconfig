@@ -86,15 +86,49 @@ function firstMatch(patterns, text) {
   return null;
 }
 
+function bannerText(conn) {
+  const tail = tailText(conn.journal.readWindow(undefined, 8_000).data, 8_000);
+  return `${conn.banner ?? ""}\n${tail}`;
+}
+
 function guessVendor(conn) {
-  const tail = tailText(conn.journal.readWindow(undefined, 4_000).data, 2_000);
-  if (/<H3C>|\[H3C|Comware/i.test(tail)) return "h3c";
-  if (/<HUAWEI>|\[HUAWEI|Huawei/i.test(tail)) return "huawei";
-  if (/Maipu|迈普/i.test(tail)) return "maipu";
-  if (/Ruijie|锐捷/i.test(tail)) return "ruijie";
-  if (/Cisco/i.test(tail)) return "cisco";
-  if (/<[^>]+>/.test(tail)) return "huawei";
-  return null;
+  return detectVendorFromText(bannerText(conn));
+}
+
+/**
+ * Build a partial profile from the login banner / prompt alone. No command is
+ * sent to the device, so this is safe to call immediately after connecting.
+ */
+export function collectBannerProfile(conn) {
+  const vendorId = guessVendor(conn);
+  const vendor = getVendor(vendorId);
+  if (!vendor) return null;
+  const text = bannerText(conn);
+  const serial = firstMatch(vendor.serialPatterns, text);
+  return {
+    deviceId: deviceIdFor({
+      serial,
+      protocol: conn.protocol,
+      host: conn.host,
+      port: conn.port,
+      serialPath: conn.serialPath
+    }),
+    name: conn.name,
+    hostname: conn.hostname ?? null,
+    vendor: vendor.id,
+    platform: vendor.platform,
+    model: firstMatch(vendor.modelPatterns, text),
+    version: firstMatch(vendor.versionPatterns, text),
+    serial,
+    protocol: conn.protocol,
+    host: conn.host ?? null,
+    port: conn.port ?? null,
+    collectedAt: new Date().toISOString(),
+    commandSet: vendor.id,
+    source: "banner",
+    raw: { banner: text.slice(0, 12_000) },
+    bindings: []
+  };
 }
 
 async function tryCommand(service, conn, command, vendor, timeoutMs = 9_000) {
@@ -132,28 +166,19 @@ export async function collectDeviceProfile(service, conn, { vendorHint = null } 
   };
 
   if (!vendor) {
-    // Try Comware/VRP first; fall back to IOS-style `show version`.
-    for (const candidate of ["h3c", "huawei", "maipu", "ruijie", "cisco"]) {
-      const output = await runVersion(candidate);
-      if (output) {
-        vendorId = candidate;
-        vendor = getVendor(candidate);
-        break;
-      }
-    }
-  } else {
-    const output = await runVersion(vendorId);
-    if (!output) {
-      const detected = detectVendorFromText(Object.values(raw).join("\n"));
-      if (detected && detected !== vendorId) {
-        vendorId = detected;
-        vendor = getVendor(detected);
-        await runVersion(vendorId);
-      }
-    }
+    throw Object.assign(
+      new Error("无法从 banner / 提示符识别设备厂商；请显式传入 vendor（h3c/huawei/maipu/ruijie/cisco），不会盲发其它厂商的探测命令。"),
+      { code: "vendor-unknown" }
+    );
   }
-  if (!vendor) {
-    throw Object.assign(new Error("无法识别设备厂商；请在连接时指定 vendor，或在面板中手动填写。"), { code: "vendor-unknown" });
+  const output = await runVersion(vendorId);
+  if (!output) {
+    const detected = detectVendorFromText(Object.values(raw).join("\n"));
+    if (detected && detected !== vendorId) {
+      vendorId = detected;
+      vendor = getVendor(detected);
+      await runVersion(vendorId);
+    }
   }
   if (!versionOutput) {
     const detected = detectVendorFromText(Object.values(raw).join("\n"));

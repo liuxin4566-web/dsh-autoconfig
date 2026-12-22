@@ -43,6 +43,8 @@ import { registerDeviceTools } from "./tools/devices.js";
 import { registerRagTools } from "./tools/rag.js";
 import { RagManager } from "./rag/manager.js";
 import { registerRagRoutes } from "./rag/routes.js";
+import { classifyCommandRisk } from "./rag/plans.js";
+import { waitForPrompt } from "./rag/terminal.js";
 
 const MAX_JOURNAL_BYTES = 4 * 1024 * 1024;
 const MAX_READ_BYTES = 64 * 1024;
@@ -299,8 +301,10 @@ export default class AutoConfigService extends TypertRemoteService {
     if (!conn) return fail("no-session", `connection ${request.connectionId} does not exist`);
     try {
       const buffer = Buffer.from(request.data ?? "", "base64");
+      const source = request.source === "agent" ? "agent" : "panel";
+      if (source === "agent") this._assertAgentCommandAllowed(buffer.toString("utf8"));
       const written = this.writeRaw(conn, buffer, {
-        source: request.source === "agent" ? "agent" : "panel",
+        source,
         sensitive: request.sensitive === true
       });
       return ok({ written });
@@ -562,10 +566,32 @@ export default class AutoConfigService extends TypertRemoteService {
   writeAgentInput(connectionId, text, { sensitive = false, pressEnter = false } = {}) {
     const conn = this.resolveTarget(connectionId);
     let data = String(text ?? "");
+    this._assertAgentCommandAllowed(data);
     if (pressEnter && !/[\r\n]$/.test(data)) data += "\r";
     const buffer = Buffer.from(data, "utf8");
     const written = this.writeRaw(conn, buffer, { source: "agent", sensitive });
     return { connectionId: conn.id, written };
+  }
+
+  /**
+   * Direct agent input must not bypass the plan approval gate for destructive
+   * commands. UI input (source=panel) remains the operator's own action.
+   */
+  _assertAgentCommandAllowed(text) {
+    const lines = String(text ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    for (const line of lines) {
+      const risk = classifyCommandRisk(line);
+      if (risk !== "high" && risk !== "critical") continue;
+      const error = new Error(
+        `高危命令 "${line.slice(0, 160)}"（风险：${risk}）未执行：Agent 不能通过 device_send 直接发送 ` +
+        "reboot / reload / save / erase / format / delete 等命令。请使用 plan_create 生成包含该命令的计划，" +
+        "完整展示给操作者并取得明确同意；关键命令必须由操作者在右侧「计划」抽屉点击批准，再 plan_execute。"
+      );
+      error.code = "high-risk-command";
+      error.risk = risk;
+      error.command = line.slice(0, 200);
+      throw error;
+    }
   }
 
   readAgentOutput(connectionId, mode = "new") {
@@ -747,6 +773,20 @@ export default class AutoConfigService extends TypertRemoteService {
     ].join("|");
   }
 
+  async _savedProfileForRequest({ protocol, host, port, username, serial }) {
+    const profiles = await this._ensureProfiles();
+    const serialPath = serial?.path ?? "";
+    const wantedUser = username === undefined || username === null || username === "" ? null : String(username);
+    return profiles
+      .filter((profile) => profile.protocol === protocol
+        && profile.hasPassword === true
+        && String(profile.host ?? "") === String(host ?? "")
+        && String(profile.port ?? "") === String(port ?? "")
+        && (protocol !== "console" || String(profile.serial?.path ?? "") === serialPath)
+        && (wantedUser === null || String(profile.username ?? "") === wantedUser))
+      .sort((left, right) => String(right.lastUsedAt ?? "").localeCompare(String(left.lastUsedAt ?? "")))[0] ?? null;
+  }
+
   _profilePublic(profile) {
     return {
       profileId: profile.profileId,
@@ -856,6 +896,34 @@ export default class AutoConfigService extends TypertRemoteService {
       throw Object.assign(new Error("serial.path is required for console connections"), { code: "bad-request" });
     }
 
+    // Agent reconnect after Ctrl-C / a dropped channel: if no secret was
+    // supplied, reuse the matching saved session's credential from DSH's
+    // credential store. Never invent a password or fall back to a different
+    // host/username.
+    if (request.agent === true && !request.password && !request.privateKey) {
+      const saved = await this._savedProfileForRequest({
+        protocol,
+        host: host || null,
+        port,
+        username: request.username,
+        serial: request.serial
+      });
+      if (saved) {
+        try {
+          const resolved = await this.ctx.credentials?.resolve(this._profileRef(saved.profileId));
+          if (typeof resolved?.value === "string" && resolved.value !== "") {
+            request = {
+              ...request,
+              password: resolved.value,
+              username: request.username || saved.username || undefined,
+              name: request.name || saved.name,
+              savePassword: true
+            };
+          }
+        } catch {}
+      }
+    }
+
     const id = `ac-${Date.now().toString(36)}-${(this.counter += 1)}-${randomUUID().slice(0, 4)}`;
     const openedAt = nowIso();
     const ip = protocol === "console" ? "serial" : await resolveIp(host);
@@ -873,6 +941,7 @@ export default class AutoConfigService extends TypertRemoteService {
       port: protocol === "console" ? null : port,
       username: request.username ?? null,
       name,
+      serialPath: protocol === "console" ? request.serial.path : null,
       hostname: null,
       ip,
       agent: request.agent === true,
@@ -885,6 +954,7 @@ export default class AutoConfigService extends TypertRemoteService {
       cols: request.cols ?? 80,
       rows: request.rows ?? 24,
       journal: createTerminalOutput("", MAX_JOURNAL_BYTES),
+      banner: "",
       wakers: new Set(),
       transport: null,
       log: null,
@@ -922,6 +992,7 @@ export default class AutoConfigService extends TypertRemoteService {
       onOutput: (text) => this._output(conn, text),
       onClose: (exit) => this._closeConnection(conn, exit, { remote: true }),
       onHostname: (nameValue) => this._discoverHostname(conn, nameValue),
+      onBanner: (text) => this._onBanner(conn, text),
       onNotice: (text) => {
         this._local(conn, `\x1b[90m[${text}]\x1b[0m\r\n`);
         this._logNotice(conn, text);
@@ -1017,19 +1088,30 @@ export default class AutoConfigService extends TypertRemoteService {
   }
 
   /**
-   * Collect a device profile in the background after a successful connection.
-   * Read-only commands are visible in the terminal; the sidecar is not started
-   * until the agent or the panel actually needs the knowledge base.
+   * Banner-first observation after a successful connection.
+   *
+   * This deliberately sends **no commands**: some appliances print the vendor,
+   * model and version in the login banner, while others print a prompt that
+   * identifies the CLI. Waiting for that evidence avoids typing `dis` /
+   * `display version` into a banner, login prompt, or an unfamiliar device.
+   * `device_profile` performs the explicit read-only probes when the agent or
+   * operator asks for a full profile.
    */
   async _scheduleProfileCollect(connectionId) {
     try {
       await this.rag.init();
       if (this.rag.config?.autoCollect === false) return;
-      const timer = setTimeout(() => {
+      const timer = setTimeout(async () => {
         const conn = this.connections.get(connectionId);
         if (!conn || conn.status !== "open") return;
-        void this.rag.collect(connectionId, null, { bind: false }).catch(() => {});
-      }, 1200);
+        await waitForPrompt(this, conn, {
+          timeoutMs: 5_000,
+          startedAt: Date.now(),
+          initialOffset: 0
+        }).catch(() => null);
+        if (!conn || conn.status !== "open") return;
+        await this.rag.observeBanner(connectionId).catch(() => {});
+      }, 500);
       timer.unref?.();
     } catch {}
   }
@@ -1052,6 +1134,14 @@ export default class AutoConfigService extends TypertRemoteService {
       conn.log?.input("agent", text, { sensitive });
     } catch {}
     this._wake(conn);
+  }
+
+  _onBanner(conn, text) {
+    const value = String(text ?? "");
+    if (value === "") return;
+    conn.banner = `${conn.banner}${value}`.slice(-32000);
+    this._local(conn, `\x1b[90m[ssh banner]\x1b[0m ${value.replace(/\r?\n/g, "\r\n")}\r\n`, { log: false });
+    this._logNotice(conn, "ssh pre-auth banner received");
   }
 
   _output(conn, text) {

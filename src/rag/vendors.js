@@ -30,7 +30,7 @@ export const VENDORS = Object.freeze({
     ],
     versionPatterns: [
       /Comware Software,? Version\s+([0-9A-Za-z.\-]+(?:,\s*Alpha\s+\d+)?)/i,
-      /Version\s+([0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.\-]*)/i
+      /Version\s+([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.\-()]*)/i
     ],
     modelPatterns: [
       /H3C\s+([A-Za-z0-9][A-Za-z0-9\-/]{2,32})\s+uptime/i,
@@ -57,7 +57,7 @@ export const VENDORS = Object.freeze({
       /Error:\s*(Unrecognized|Incomplete|Wrong parameter|Too many parameters) command found at '\^' position\.?/i,
       /%\s*(Unrecognized|Incomplete|Wrong parameter) command/i
     ],
-    versionPatterns: [/Version\s+([0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.\-]*)/i],
+    versionPatterns: [/Version\s+([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.\-()]*)/i],
     modelPatterns: [/([A-Za-z0-9\-]{3,32})\s+uptime is/i],
     serialPatterns: [/DEVICE_SERIAL_NUMBER:\s*([A-Za-z0-9\-]+)/i, /SN:\s*([A-Za-z0-9\-]+)/i]
   },
@@ -80,7 +80,7 @@ export const VENDORS = Object.freeze({
       /%\s*(Invalid input|Incomplete command|Ambiguous command|Unrecognized command)/i,
       /Error:\s*(Invalid input|Unrecognized command)/i
     ],
-    versionPatterns: [/(?:Version|version)\s+([0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.\-]*)/],
+    versionPatterns: [/(?:Version|version)\s+([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.\-()]*)/],
     modelPatterns: [/([A-Za-z0-9\-]{3,32})\s+uptime/i],
     serialPatterns: [/(?:Serial|SN)[^\n:]*:\s*([A-Za-z0-9\-]+)/i]
   },
@@ -104,7 +104,7 @@ export const VENDORS = Object.freeze({
       /%\s*Incomplete command\.?/i,
       /%\s*Ambiguous command:/i
     ],
-    versionPatterns: [/(?:Version|version)\s+([0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.\-]*)/],
+    versionPatterns: [/(?:Version|version)\s+([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.\-()]*)/],
     modelPatterns: [/([A-Za-z0-9\-]{3,32})\s+uptime/i],
     serialPatterns: [/(?:Serial|SN)[^\n:]*:\s*([A-Za-z0-9\-]+)/i]
   },
@@ -128,7 +128,7 @@ export const VENDORS = Object.freeze({
       /%\s*Incomplete command\.?/i,
       /%\s*Ambiguous command:/i
     ],
-    versionPatterns: [/Version\s+([0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.\-()]*)/],
+    versionPatterns: [/Version\s+([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.\-()]*)/],
     modelPatterns: [/^[Cc]isco\s+([A-Za-z0-9\-]+)/m, /[Mm]odel [Nn]umber\s*:\s*([A-Za-z0-9\-]+)/],
     serialPatterns: [/[Ss]erial [Nn]umber\s*:\s*([A-Za-z0-9\-]+)/]
   }

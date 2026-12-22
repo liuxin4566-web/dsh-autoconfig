@@ -43,7 +43,8 @@ export function registerDeviceTools(ctx, service) {
       "Supports protocol 'ssh' (interactive shell), 'sftp' (file transfer session), 'telnet' and 'console' (serial COM port). " +
       "After connecting, use device_send to type commands and device_read to read output. " +
       "For Telnet/console, when username and password are supplied, login prompts are answered automatically and the credentials are not written to the log. " +
-      "The session is recorded automatically to a log named <hostname>_<ip>_<timestamp>.log.",
+      "The session is recorded automatically to a log named <hostname>_<ip>_<timestamp>.log. " +
+      "When reconnecting after Ctrl-C or a dropped channel, omit password/private_key: a matching saved session's credential is reused automatically.",
     parameters: {
       protocol: { type: "string", enum: PROTOCOL_ENUM, required: true, description: "Transport: ssh, sftp, telnet, or console (serial)." },
       host: { type: "string", description: "Device hostname or IP. Required for ssh/sftp/telnet; omit for console." },
@@ -59,7 +60,8 @@ export function registerDeviceTools(ctx, service) {
       stop_bits: { type: "number", enum: [1, 1.5, 2], description: "Console stop bits; default 1." },
       parity: { type: "string", enum: ["none", "even", "odd", "mark", "space"], description: "Console parity; default none." },
       legacy: { type: "boolean", description: "SSH: use legacy SHA-1 KEX immediately (old Huawei VRP / IOS / Comware). Default: retry automatically only if the handshake fails on KEX." },
-      auto_login: { type: "boolean", description: "Telnet/console: answer login/password prompts automatically. Default true when credentials are supplied." }
+      auto_login: { type: "boolean", description: "Telnet/console: answer login/password prompts automatically. Default true when credentials are supplied." },
+      save_password: { type: "boolean", description: "Save a supplied password in DSH credentials for saved-session reconnect. Default true; set false for ephemeral credentials." }
     },
     output: {
       schema: {
@@ -97,6 +99,7 @@ export function registerDeviceTools(ctx, service) {
         name: args.name,
         legacy: args.legacy,
         autoLogin: args.auto_login,
+        savePassword: args.save_password !== false,
         agent: true,
         ...(args.protocol === "console"
           ? {
@@ -152,6 +155,7 @@ export function registerDeviceTools(ctx, service) {
       "Send input to a device terminal (the same terminal shown in the right-side panel). " +
       "By default a carriage return is appended so the command/prompt answer is submitted, exactly like a human pressing Enter. " +
       "Use press_enter=false for raw input (function keys, Ctrl-C, interactive menus). " +
+      "High-risk commands (reboot/reload/save/erase/format/delete/shutdown and similar) are refused here: create a plan with plan_create, get operator approval (critical commands require the right-side 计划 drawer), then use plan_execute. " +
       "The operation is echoed into the visible terminal as a dim [agent] marker and recorded in the session log. " +
       "Set sensitive=true when sending a password or secret so the value is redacted in the terminal marker and log.",
     parameters: {

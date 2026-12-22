@@ -81,7 +81,8 @@ test("host service connects, streams, logs, SFTPs, and closes", { timeout: 30000
       name: "lab-sw",
       cols: 100,
       rows: 30,
-      savePassword: true
+      savePassword: true,
+      agent: true
     });
     assert.equal(connected.ok, true, connected.error?.message);
     const connection = connected.value;
@@ -108,6 +109,15 @@ test("host service connects, streams, logs, SFTPs, and closes", { timeout: 30000
     assert.equal(secrets.size, 1);
     const profileText = await readTextFile(join(logDir, "profiles.json"), "utf8");
     assert.ok(!profileText.includes("test123"), "password must not be written to the profiles file");
+
+    assert.throws(
+      () => service.writeAgentInput(connection.connectionId, "reboot", { pressEnter: true }),
+      (error) => error?.code === "high-risk-command"
+    );
+    assert.throws(
+      () => service.writeAgentInput(connection.connectionId, "save", { pressEnter: true }),
+      (error) => error?.code === "high-risk-command"
+    );
 
     const input = Buffer.from("echo SERVICE-HELLO\r\n", "utf8").toString("base64");
     const written = await service.write({ connectionId: connection.connectionId, data: input, source: "agent" });
@@ -159,6 +169,18 @@ test("host service connects, streams, logs, SFTPs, and closes", { timeout: 30000
     assert.equal(reconnected.ok, true, reconnected.error?.message);
     assert.equal(reconnected.value.status, "open");
     await service.close({ connectionId: reconnected.value.connectionId });
+
+    // An agent reconnect without a password reuses the saved session credential.
+    const agentReconnect = await service.connect({
+      protocol: "ssh",
+      host: "127.0.0.1",
+      port: 2301,
+      username: "test",
+      agent: true
+    });
+    assert.equal(agentReconnect.ok, true, agentReconnect.error?.message);
+    assert.equal(agentReconnect.value.status, "open");
+    await service.close({ connectionId: agentReconnect.value.connectionId });
 
     const removed = await service.profileDelete({ profileId: profile.profileId });
     assert.equal(removed.value.deleted, true);
